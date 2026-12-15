@@ -18,10 +18,50 @@
           <p class="brand-sub">Smart Task Manager</p>
         </div>
       </div>
-      <button id="theme-toggle" class="btn btn-ghost" type="button" aria-label="Toggle dark mode">Dark mode</button>
+      <div class="header-actions">
+        <button id="theme-toggle" class="btn btn-ghost" type="button" aria-label="Toggle dark mode">Dark mode</button>
+        <button id="logout-btn" class="btn btn-ghost hidden" type="button">Log out</button>
+      </div>
     </header>
 
+    <section id="auth-panel" class="panel auth-panel hidden">
+      <div class="auth-tabs">
+        <button type="button" class="chip is-active" data-auth-tab="login">Log in</button>
+        <button type="button" class="chip" data-auth-tab="register">Create account</button>
+      </div>
+      <form id="login-form" class="auth-form">
+        <label class="field">
+          <span class="field-label">Email</span>
+          <input type="email" id="login-email" required autocomplete="email" />
+        </label>
+        <label class="field">
+          <span class="field-label">Password</span>
+          <input type="password" id="login-password" required autocomplete="current-password" />
+        </label>
+        <button type="submit" class="btn btn-primary">Log in</button>
+      </form>
+      <form id="register-form" class="auth-form hidden">
+        <label class="field">
+          <span class="field-label">Name</span>
+          <input type="text" id="register-name" required maxlength="80" autocomplete="name" />
+        </label>
+        <label class="field">
+          <span class="field-label">Email</span>
+          <input type="email" id="register-email" required autocomplete="email" />
+        </label>
+        <label class="field">
+          <span class="field-label">Password (min. 8 characters)</span>
+          <input type="password" id="register-password" required minlength="8" autocomplete="new-password" />
+        </label>
+        <button type="submit" class="btn btn-primary">Create account</button>
+      </form>
+      <p id="auth-message" class="auth-message hidden"></p>
+    </section>
+
+    <p id="offline-warning" class="panel offline-warning hidden">Cannot reach the TaskFlow server. If you are running this locally, start it and make sure MySQL is running.</p>
+
     <main class="container">
+      <section id="dashboard" class="hidden">
       <section class="stats" aria-label="Task statistics">
         <article class="stat-card">
           <span class="stat-value" id="stat-total">0</span>
@@ -96,10 +136,12 @@
         <ul id="task-list" class="task-list"></ul>
         <p id="empty-state" class="empty-state hidden">No tasks match your view. Try a different filter or add a task.</p>
       </section>
+      </section>
     </main>
 
     <footer class="app-footer">
-      <p>Tasks are saved automatically in your browser.</p>
+      <p id="footer-note" class="hidden">Tasks are saved automatically in your browser.</p>
+      <p id="footer-user"></p>
     </footer>
 
     <script type="module" src="/main.js"></script>

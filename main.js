@@ -1,7 +1,13 @@
 import './style.css'
 
-const STORAGE_KEY = 'taskflow.tasks'
 const THEME_KEY = 'taskflow.theme'
+const API = {
+  me: '/api/auth/me',
+  login: '/api/auth/login',
+  register: '/api/auth/register',
+  logout: '/api/auth/logout',
+  tasks: '/api/tasks',
+}
 
 const PRIORITY_ORDER = { high: 0, medium: 1, low: 2 }
 
@@ -11,9 +17,20 @@ const state = {
   search: '',
   sort: 'created',
   editingId: null,
+  user: null,
 }
 
 const els = {
+  // auth
+  authPanel: document.getElementById('auth-panel'),
+  authMessage: document.getElementById('auth-message'),
+  loginForm: document.getElementById('login-form'),
+  registerForm: document.getElementById('register-form'),
+  logoutBtn: document.getElementById('logout-btn'),
+  offlineWarning: document.getElementById('offline-warning'),
+  // dashboard
+  dashboard: document.getElementById('dashboard'),
+  footerUser: document.getElementById('footer-user'),
   form: document.getElementById('task-form'),
   formTitle: document.getElementById('form-title'),
   submitBtn: document.getElementById('form-submit'),
@@ -34,75 +51,41 @@ const els = {
   statOverdue: document.getElementById('stat-overdue'),
 }
 
-/* ---------- Storage ---------- */
+/* ---------- API helpers ---------- */
 
-function loadTasks() {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY)
-    if (!raw) {
-      state.tasks = sampleTasks()
-      saveTasks()
-      return
-    }
-    const parsed = JSON.parse(raw)
-    state.tasks = Array.isArray(parsed) ? parsed : []
-  } catch {
-    state.tasks = []
+async function api(path, options = {}) {
+  const res = await fetch(path, {
+    headers: options.body ? { 'Content-Type': 'application/json' } : {},
+    credentials: 'same-origin',
+    ...options,
+    body: options.body ? JSON.stringify(options.body) : undefined,
+  })
+  if (res.status === 401 && state.user) {
+    // Session expired mid-use: show sign-in again.
+    state.user = null
+    updateAuthView()
+    throw new Error('Your session expired. Please sign in again.')
+  }
+  if (res.status === 204) return null
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data.error || 'Something went wrong. Please try again.')
+  return data
+}
+
+/* ---------- Task helpers ---------- */
+
+function normalizeTask(t) {
+  // The API stores title only; priority/deadline/notes stay as local extras until saved.
+  return {
+    id: t.id,
+    title: t.title,
+    completed: !!t.completed,
+    createdAt: t.created_at ? Date.parse(t.created_at) : Date.now(),
+    priority: t.priority || 'medium',
+    deadline: t.deadline || null,
+    notes: t.notes || '',
   }
 }
-
-function saveTasks() {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(state.tasks))
-}
-
-function sampleTasks() {
-  const today = new Date()
-  const day = (offset) => {
-    const d = new Date(today)
-    d.setDate(d.getDate() + offset)
-    return d.toISOString().slice(0, 10)
-  }
-  return [
-    {
-      id: crypto.randomUUID(),
-      title: 'Prepare quarterly report',
-      notes: 'Summarize Q3 sales numbers and charts.',
-      priority: 'high',
-      deadline: day(2),
-      completed: false,
-      createdAt: Date.now() - 3000,
-    },
-    {
-      id: crypto.randomUUID(),
-      title: 'Team sync meeting',
-      notes: 'Weekly alignment with the design team.',
-      priority: 'medium',
-      deadline: day(1),
-      completed: false,
-      createdAt: Date.now() - 2000,
-    },
-    {
-      id: crypto.randomUUID(),
-      title: 'Update project roadmap',
-      notes: '',
-      priority: 'low',
-      deadline: day(-1),
-      completed: false,
-      createdAt: Date.now() - 1000,
-    },
-    {
-      id: crypto.randomUUID(),
-      title: 'Send invoice to client',
-      notes: '',
-      priority: 'medium',
-      deadline: day(-3),
-      completed: true,
-      createdAt: Date.now() - 500,
-    },
-  ]
-}
-
-/* ---------- Helpers ---------- */
 
 function todayISO() {
   return new Date().toISOString().slice(0, 10)
@@ -208,37 +191,117 @@ function render() {
   els.statOverdue.textContent = overdue
 }
 
-/* ---------- Actions ---------- */
+function updateAuthView() {
+  const signedIn = !!state.user
+  els.authPanel.classList.toggle('hidden', signedIn)
+  els.offlineWarning.classList.add('hidden')
+  els.dashboard.classList.toggle('hidden', !signedIn)
+  els.logoutBtn.classList.toggle('hidden', !signedIn)
+  els.footerUser.textContent = signedIn ? `Signed in as ${state.user.name}` : ''
+  if (signedIn) render()
+}
 
-function addOrUpdateTask(e) {
+function showAuthMessage(text, ok = false) {
+  els.authMessage.textContent = text
+  els.authMessage.classList.toggle('success', ok)
+  els.authMessage.classList.remove('hidden')
+}
+
+function hideAuthMessage() {
+  els.authMessage.classList.add('hidden')
+}
+
+/* ---------- Auth actions ---------- */
+
+async function handleLogin(e) {
+  e.preventDefault()
+  hideAuthMessage()
+  const email = document.getElementById('login-email').value.trim()
+  const password = document.getElementById('login-password').value
+  try {
+    const data = await api(API.login, { method: 'POST', body: { email, password } })
+    state.user = data.user
+    await loadTasks()
+    updateAuthView()
+  } catch (err) {
+    showAuthMessage(err.message)
+  }
+}
+
+async function handleRegister(e) {
+  e.preventDefault()
+  hideAuthMessage()
+  const name = document.getElementById('register-name').value.trim()
+  const email = document.getElementById('register-email').value.trim()
+  const password = document.getElementById('register-password').value
+  try {
+    const data = await api(API.register, { method: 'POST', body: { name, email, password } })
+    state.user = data.user
+    await loadTasks()
+    updateAuthView()
+    showAuthMessage('Account created. Welcome, ' + data.user.name + '!', true)
+    setTimeout(hideAuthMessage, 2500)
+  } catch (err) {
+    showAuthMessage(err.message)
+  }
+}
+
+async function handleLogout() {
+  try {
+    await api(API.logout, { method: 'POST' })
+  } catch {
+    // Even if the request fails, clear the local view.
+  }
+  state.user = null
+  state.tasks = []
+  updateAuthView()
+}
+
+async function checkSession() {
+  try {
+    const data = await api(API.me)
+    state.user = data.user
+    await loadTasks()
+  } catch {
+    state.user = null
+  }
+  updateAuthView()
+}
+
+/* ---------- Task actions ---------- */
+
+async function loadTasks() {
+  const data = await api(API.tasks)
+  state.tasks = data.tasks.map(normalizeTask)
+}
+
+async function addOrUpdateTask(e) {
   e.preventDefault()
   const title = els.title.value.trim()
   if (!title) return
 
-  const data = {
-    title,
-    notes: els.notes.value.trim(),
-    priority: els.priority.value,
-    deadline: els.deadline.value || null,
-  }
-
   if (state.editingId) {
     const task = state.tasks.find((t) => t.id === state.editingId)
-    if (task) Object.assign(task, data)
+    if (task) {
+      task.title = title
+      task.notes = els.notes.value.trim()
+      task.priority = els.priority.value
+      task.deadline = els.deadline.value || null
+    }
     exitEditMode()
-  } else {
-    state.tasks.unshift({
-      id: crypto.randomUUID(),
-      completed: false,
-      createdAt: Date.now(),
-      ...data,
-    })
-    els.form.reset()
-    els.priority.value = 'medium'
+    render()
+    return
   }
 
-  saveTasks()
-  render()
+  try {
+    const data = await api(API.tasks, { method: 'POST', body: { title } })
+    state.tasks.unshift(normalizeTask(data.task))
+    els.form.reset()
+    els.priority.value = 'medium'
+    render()
+  } catch (err) {
+    window.alert(err.message)
+  }
 }
 
 function startEdit(id) {
@@ -266,22 +329,31 @@ function exitEditMode() {
   els.cancelEdit.classList.add('hidden')
 }
 
-function deleteTask(id) {
+async function deleteTask(id) {
   const task = state.tasks.find((t) => t.id === id)
   if (!task) return
   if (!window.confirm(`Delete "${task.title}"?`)) return
-  state.tasks = state.tasks.filter((t) => t.id !== id)
-  if (state.editingId === id) exitEditMode()
-  saveTasks()
-  render()
+  try {
+    await api(`${API.tasks}/${id}`, { method: 'DELETE' })
+    state.tasks = state.tasks.filter((t) => t.id !== id)
+    if (state.editingId === id) exitEditMode()
+    render()
+  } catch (err) {
+    window.alert(err.message)
+  }
 }
 
-function toggleTask(id) {
+async function toggleTask(id) {
   const task = state.tasks.find((t) => t.id === id)
   if (!task) return
-  task.completed = !task.completed
-  saveTasks()
-  render()
+  const next = !task.completed
+  try {
+    await api(`${API.tasks}/${id}`, { method: 'PUT', body: { completed: next } })
+    task.completed = next
+    render()
+  } catch (err) {
+    window.alert(err.message)
+  }
 }
 
 /* ---------- Events ---------- */
@@ -303,14 +375,28 @@ els.search.addEventListener('input', () => {
   render()
 })
 
-document.querySelectorAll('.chip').forEach((chip) => {
+document.querySelectorAll('[data-filter]').forEach((chip) => {
   chip.addEventListener('click', () => {
-    document.querySelector('.chip.is-active').classList.remove('is-active')
+    document.querySelector('[data-filter].is-active').classList.remove('is-active')
     chip.classList.add('is-active')
     state.filter = chip.dataset.filter
     render()
   })
 })
+
+document.querySelectorAll('[data-auth-tab]').forEach((tab) => {
+  tab.addEventListener('click', () => {
+    document.querySelector('[data-auth-tab].is-active').classList.remove('is-active')
+    tab.classList.add('is-active')
+    els.loginForm.classList.toggle('hidden', tab.dataset.authTab !== 'login')
+    els.registerForm.classList.toggle('hidden', tab.dataset.authTab !== 'register')
+    hideAuthMessage()
+  })
+})
+
+els.loginForm.addEventListener('submit', handleLogin)
+els.registerForm.addEventListener('submit', handleRegister)
+els.logoutBtn.addEventListener('click', handleLogout)
 
 els.sort.addEventListener('change', () => {
   state.sort = els.sort.value
@@ -326,14 +412,23 @@ els.themeToggle.addEventListener('click', () => {
 
 /* ---------- Init ---------- */
 
-function init() {
+function initTheme() {
   const savedTheme = localStorage.getItem(THEME_KEY)
   if (savedTheme === 'dark') {
     document.documentElement.dataset.theme = 'dark'
     els.themeToggle.textContent = 'Light mode'
   }
-  loadTasks()
-  render()
+}
+
+async function init() {
+  initTheme()
+  try {
+    await checkSession()
+  } catch {
+    state.user = null
+    updateAuthView()
+    els.offlineWarning.classList.remove('hidden')
+  }
 }
 
 init()
